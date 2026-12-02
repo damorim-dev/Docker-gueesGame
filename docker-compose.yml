@@ -1,0 +1,65 @@
+services:
+  db:
+    image: postgres:${POSTGRES_VERSION:-16}-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-secretpass}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+    volumes:
+      - pgdata:/var/lib/postgresql/data   # volume separado e persistente
+    networks:
+      - backend_net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      args:
+        PYTHON_VERSION: ${PYTHON_VERSION:-3.12}
+        GAME_REF: ${GAME_REF:-main}
+    image: guess-game-backend:${PYTHON_VERSION:-3.12}
+    restart: unless-stopped
+    deploy:
+      replicas: 3                          # 3 instâncias balanceadas pelo NGINX
+    environment:
+      FLASK_DB_TYPE: postgres
+      FLASK_DB_HOST: db
+      FLASK_DB_PORT: "5432"
+      FLASK_DB_USER: ${POSTGRES_USER:-postgres}
+      FLASK_DB_NAME: ${POSTGRES_DB:-postgres}
+      FLASK_DB_PASSWORD: ${POSTGRES_PASSWORD:-secretpass}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend_net
+      - frontend_net
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        NODE_VERSION: ${NODE_VERSION:-18}
+        NGINX_VERSION: ${NGINX_VERSION:-1.27}
+        GAME_REF: ${GAME_REF:-main}
+        REACT_APP_BACKEND_URL: ${REACT_APP_BACKEND_URL:-/api}
+    image: guess-game-frontend:${NGINX_VERSION:-1.27}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - frontend_net
+
+volumes:
+  pgdata:
+
+networks:
+  frontend_net:
+  backend_net:
